@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yxkt-dl"
+version = "2.0.0"
+description = "长江雨课堂（changjiang.yuketang.cn）课件批量导出为 PDF 的桌面工具：图形界面 + 命令行"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "xzc1353" }]
+dependencies = [
+    "playwright>=1.44",
+    "pymupdf>=1.24",
+    "numpy>=1.24",
+    "pillow>=10.0",
+]
+
+[project.scripts]
+yxkt = "yxkt.cli:main"
+
+[tool.setuptools]
+packages = ["yxkt"]

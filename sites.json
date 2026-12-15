@@ -1,0 +1,27 @@
+{
+  "sites": {
+    "changjiang": {
+      "label": "长江雨课堂",
+      "base": "https://changjiang.yuketang.cn",
+      "login_hint": "请用微信或雨课堂 App 扫码登录（登录一次即可，之后会记住）",
+      "paths": {
+        "index": "/v2/web/index",
+        "logs": "/v2/api/web/logs/learn/{classroom_id}?actype=-1&page={page}&offset=20&sort=-1",
+        "lesson_report": "/v2/web/student-lesson-report/{classroom_id}/{courseware_id}/{activity_id}",
+        "lesson_cards": "/v2/web/studentCards/{classroom_id}/{courseware_id}/{activity_id}/ppt"
+      }
+    },
+    "www": {
+      "label": "雨课堂（主站）",
+      "base": "https://www.yuketang.cn",
+      "login_hint": "请用微信或雨课堂 App 扫码登录（登录一次即可，之后会记住）",
+      "experimental": true,
+      "paths": {
+        "index": "/v2/web/index",
+        "logs": "/v2/api/web/logs/learn/{classroom_id}?actype=-1&page={page}&offset=20&sort=-1",
+        "lesson_report": "/v2/web/student-lesson-report/{classroom_id}/{courseware_id}/{activity_id}",
+        "lesson_cards": "/v2/web/studentCards/{classroom_id}/{courseware_id}/{activity_id}/ppt"
+      }
+    }
+  }
+}
