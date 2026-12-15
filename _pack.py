@@ -10,6 +10,7 @@ OUT = os.path.join(OUT_DIR, "yxkt-downloader-v%s.zip" % VER)
 
 INCLUDE = [
     "README.md",
+    "LICENSE",
     "requirements.txt",
     "pyproject.toml",
     "sites.json",
