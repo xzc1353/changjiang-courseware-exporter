@@ -4,7 +4,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NAME = "雨课堂课件下载器"
-VER = "2.0.0"
+VER = "2.3.0"
 OUT_DIR = os.path.join(ROOT, "dist")
 OUT = os.path.join(OUT_DIR, "yxkt-downloader-v%s.zip" % VER)
 

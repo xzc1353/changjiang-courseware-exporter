@@ -7,6 +7,7 @@ Tk 调用回调时会多传一个 event 参数 → TypeError 被 pythonw 无声�
 import os
 import sys
 
+os.environ["YXKT_NO_TUTORIAL"] = "1"   # 回归测试不自动弹新手引导
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 

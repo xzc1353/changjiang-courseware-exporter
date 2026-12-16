@@ -3,6 +3,7 @@ import os
 import sys
 import time
 
+os.environ["YXKT_NO_TUTORIAL"] = "1"   # 回归测试不自动弹新手引导
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import yxkt_gui
 
