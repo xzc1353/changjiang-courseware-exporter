@@ -13,16 +13,31 @@ import sys
 import time
 
 from . import align_fill, browser, discover, print_export, report, sites
+from .paths import data_home_info, profile_dir
 from .util import blank_pages, emit, ensure_dir, human_size, log, sanitize
 
 
-DEFAULT_PROFILE = os.path.join(os.path.expanduser("~"), ".yxkt", "profile")
+def resolve_profile(arg=None):
+    """--profile 显式指定优先；否则用自动探测到的可写数据目录下的 profile。"""
+    if arg:
+        return os.path.abspath(arg)
+    return profile_dir()
 
 
 def _open_browser(args):
     site = sites.load(args.sites)[args.site]
-    ensure_dir(args.profile)
-    pw, ctx, page = browser.launch(args.profile, browser=args.browser, headless=args.headless)
+    info = data_home_info()
+    if info.get("fallback") and not args.profile:
+        log("提示：默认数据目录 %s 不可写，已自动改用 %s" % (info["default"], info["path"]))
+    profile = resolve_profile(args.profile)
+    args.profile = profile
+    try:
+        ensure_dir(profile)
+    except PermissionError as e:
+        raise RuntimeError(
+            "数据目录没有写入权限：%s（%s）。请检查杀毒软件拦截，"
+            "或设置环境变量 YXKT_HOME 指向可写目录（如 D:\\yxkt-data）后重开。" % (profile, e))
+    pw, ctx, page = browser.launch(profile, browser=args.browser, headless=args.headless)
     ctx.set_default_timeout(60000)
     page.goto(site["base"] + site["paths"]["index"], wait_until="domcontentloaded", timeout=90000)
     page.wait_for_timeout(2000)
@@ -367,7 +382,8 @@ def cmd_report(args):
 
 def build_parser():
     ap = argparse.ArgumentParser(prog="yxkt", description="雨课堂课件 PDF 下载器")
-    ap.add_argument("--profile", default=DEFAULT_PROFILE, help="浏览器配置目录（登录态存这里）")
+    ap.add_argument("--profile", default=None,
+                    help="浏览器配置目录（登录态存这里）；默认自动选可写的数据目录")
     ap.add_argument("--browser", default="auto", help="auto/msedge/chrome/chromium")
     ap.add_argument("--headless", action="store_true", help="无头模式（登录时别用）")
     ap.add_argument("--site", default="changjiang", help="changjiang / www")
@@ -429,7 +445,10 @@ def friendly_error(e):
     if "timeout" in low or name in ("TimeoutError", "PlaywrightTimeoutError"):
         return "等待超时了：网络慢、页面没加载出来，或者需要重新登录。稍等片刻再试一次。"
     if isinstance(e, PermissionError):
-        return "没有权限读写这个位置：%s。换一个文件夹（比如桌面或 D 盘）再试。" % s
+        return ("没有权限读写这个位置：%s。"
+                "登录/读课程遇到：多半是杀毒软件或系统策略拦了，把程序目录加白名单，"
+                "或设环境变量 YXKT_HOME 指向可写目录（如 D:\\yxkt-data）后重开；"
+                "导出/体检遇到：换一个文件夹（比如桌面或 D 盘）再试。" % s)
     if "user data directory is already in use" in low or "processsingleton" in low or "lockfile" in low:
         return "浏览器配置目录正被另一个窗口占用。把之前弹出的浏览器窗口全部关掉，再重试。"
     if isinstance(e, FileNotFoundError) or "no such file" in low or "filenotfound" in low:

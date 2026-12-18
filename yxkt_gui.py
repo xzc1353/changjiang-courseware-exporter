@@ -38,12 +38,15 @@ try:  # 新手引导要抓窗口截图做「压暗 + 聚光」，Pillow 已在 r
 except Exception:  # pragma: no cover
     Image = ImageDraw = ImageFilter = ImageGrab = ImageTk = None
 
+from yxkt.paths import data_home, data_home_info, profile_dir
+
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
-VERSION = "2.3.0"
+VERSION = "2.3.1"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
-CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".yxkt", "gui_config.json")
+# 数据目录：默认 ~/.yxkt；用户目录不可写时自动回退到 LOCALAPPDATA / 程序目录 / TEMP（见 yxkt/paths.py）
+CONFIG_PATH = os.path.join(data_home(), "gui_config.json")
 # cfg_ver=2：v2.2 起默认字体换成思源黑体（Noto Sans SC Medium）、标题用优设标题黑，默认字号 14
 # tutorial_done：新手引导只在第一次打开时自动播放一次，之后默认不再出现（可在个性化里重放）
 DEFAULT_CFG = {"theme": "blue", "font": "", "mono_font": "", "size": 14,
@@ -396,7 +399,7 @@ def env_report():
     else:
         rows.append(("运行库：playwright / pymupdf / numpy 已就绪", True))
 
-    prof = os.path.join(os.path.expanduser("~"), ".yxkt", "profile")
+    prof = profile_dir()
     rows.append(("登录缓存：%s" % ("已有记录，可能不需要重新扫码"
                                if os.path.isdir(prof) else "还没有，第一次需要扫一次码"), True))
     return rows
@@ -1687,6 +1690,9 @@ class App(tk.Tk):
                 "如果装不上，检查网络或换用 一键安装依赖.bat。"))
         else:
             self.log("环境就绪。建议先点左侧「登录」扫码一次，然后读取课程列表。", "ok")
+            info = data_home_info()
+            if info.get("fallback"):
+                self.log("提示：默认数据目录 %s 不可写，已自动改用 %s" % (info["default"], info["path"]), "warn")
             if self._tutorial_auto():
                 self.after(750, self._maybe_auto_tutorial)
 
@@ -2179,9 +2185,8 @@ class App(tk.Tk):
         self.login_state = Chip(row, text="尚未登录", bg=CARD, fill=CHIP_BG, fg=MUTED, dot=FOOTER,
                                 font=(FONT, F_SM[1], "bold"))
         self.login_state.pack(side="left", padx=(10, 0))
-        tk.Label(c.body, text="登录状态保存在  %s" % os.path.join(
-            os.path.expanduser("~"), ".yxkt", "profile"), bg=CARD, fg=FOOTER,
-            font=F_TINY).pack(anchor="w", pady=(10, 0))
+        tk.Label(c.body, text="登录状态保存在  %s" % profile_dir(), bg=CARD, fg=FOOTER,
+                 font=F_TINY).pack(anchor="w", pady=(10, 0))
 
         t = self._card(f, fill=TIP_BG)
         self._ctitle(t, "💡", "小提示", color=TIP_FG)
@@ -2555,8 +2560,7 @@ class App(tk.Tk):
         row = tk.Frame(f, bg=BG)
         row.pack(fill="x", padx=14, pady=(6, 10))
         self._btn(row, "安装依赖", self.do_install, kind="primary", icon="📦")
-        self._btn(row, "打开数据目录", lambda: self.open_path(os.path.join(
-            os.path.expanduser("~"), ".yxkt")), kind="secondary", icon="📂")
+        self._btn(row, "打开数据目录", lambda: self.open_path(data_home()), kind="secondary", icon="📂")
 
     # ---------- 页面切换（带一点滑入动画）----------
     def show(self, i, animate=True):
@@ -2685,8 +2689,8 @@ class App(tk.Tk):
 
     # ---------- 子进程任务 ----------
     def run(self, args, kind, on_event=None, on_finish=None, busy_text=""):
-        """跑一条 `python -m yxkt ...` 命令。"""
-        return self._spawn([PY, "-u", "-m", "yxkt"] + args, kind,
+        """跑一条 `python -m yxkt ...` 命令（显式带上数据目录，保证和界面配置用的是同一处）。"""
+        return self._spawn([PY, "-u", "-m", "yxkt", "--profile", profile_dir()] + args, kind,
                            on_event=on_event, on_finish=on_finish, busy_text=busy_text)
 
     def _spawn(self, argv, kind, on_event=None, on_finish=None, busy_text=""):
@@ -3195,8 +3199,10 @@ HELP_TEXT = """【它是怎么工作的】
 
 【为什么第一次要扫码】
 
-程序用的是独立的浏览器配置目录（%USERPROFILE%\\.yxkt\\profile），不碰你日常在用的 Edge/Chrome，
+程序用的是独立的浏览器配置目录（默认 %USERPROFILE%\\.yxkt\\profile），不碰你日常在用的 Edge/Chrome，
 所以第一次需要你扫码登录一次。之后登录状态一直存在那里，除非平台让重新登录。
+如果 %USERPROFILE%\\.yxkt 没权限创建（例如报 [WinError 5] 拒绝访问），程序会自动改用
+%LOCALAPPDATA%\\yxkt、程序目录下的 .yxkt-data 或 %TEMP%\\yxkt；也可以用环境变量 YXKT_HOME 指定位置。
 
 【标准流程】
 
@@ -3227,6 +3233,8 @@ HELP_TEXT = """【它是怎么工作的】
 【常见报错对照】
 
 · 「缺运行库」→ 左侧「使用说明」页点「安装依赖」，或双击 一键安装依赖.bat。
+· 「[WinError 5] 拒绝访问 …\\.yxkt」→ 杀毒软件/权限策略拦了数据目录；新版会自动换到可写目录，
+  仍不行就把程序目录加白名单，或设环境变量 YXKT_HOME 指向 D 盘目录后重开。
 · 「没能启动浏览器」→ 电脑上没装 Edge/Chrome。装一个 Microsoft Edge 即可（系统一般自带）。
 · 「等待超时」→ 网络慢或登录失效。重试一次；还不行就回第 1 步重新扫码。
 · 「浏览器窗口被关掉了」→ 导出中途别关那个浏览器窗口。重跑会跳过已完成的文件。
