@@ -5,6 +5,7 @@ import sys
 import time
 
 os.environ["YXKT_NO_TUTORIAL"] = "1"   # 测试里手动开关引导，不让它自己弹
+os.environ["YXKT_NO_UPDATE_CHECK"] = "1"   # 回归测试不联网检查更新
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)

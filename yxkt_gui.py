@@ -27,6 +27,7 @@ import queue
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -38,11 +39,12 @@ try:  # 新手引导要抓窗口截图做「压暗 + 聚光」，Pillow 已在 r
 except Exception:  # pragma: no cover
     Image = ImageDraw = ImageFilter = ImageGrab = ImageTk = None
 
+from yxkt import __version__ as VERSION
+from yxkt import updater
 from yxkt.paths import data_home, data_home_info, profile_dir
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
-VERSION = "2.3.1"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 # 数据目录：默认 ~/.yxkt；用户目录不可写时自动回退到 LOCALAPPDATA / 程序目录 / TEMP（见 yxkt/paths.py）
@@ -1667,6 +1669,7 @@ class App(tk.Tk):
         self._pill = {"text": "空闲", "bg": None, "fg": "#ffffff"}
         self.tut = None
         self._hero_ctrl_rect = None
+        self._upd = {"busy": False, "checking": False, "info": None, "last_q": -1}
 
         self._style()
         self._build()
@@ -1695,6 +1698,9 @@ class App(tk.Tk):
                 self.log("提示：默认数据目录 %s 不可写，已自动改用 %s" % (info["default"], info["path"]), "warn")
             if self._tutorial_auto():
                 self.after(750, self._maybe_auto_tutorial)
+        # 后台静默检查更新（连不上 GitHub 就跳过；测试用 YXKT_NO_UPDATE_CHECK=1 关掉）
+        if not os.environ.get("YXKT_NO_UPDATE_CHECK"):
+            self.after(2200, lambda: self._start_update_check(manual=False))
 
     def report_callback_exception(self, exc, val, tb):
         """Tk 回调里抛的异常：pythonw 下本来会被无声吞掉，这里写进日志并弹窗。"""
@@ -2070,6 +2076,8 @@ class App(tk.Tk):
     def zoom(self, delta):
         """改正文字号并立即重建界面。"""
         if getattr(self, "tut", None) is not None:
+            return
+        if getattr(self, "_upd", {}).get("busy"):
             return
         size = int(self.cfg.get("size") or DEFAULT_CFG["size"]) + delta
         size = max(SIZE_MIN, min(SIZE_MAX, size))
@@ -2541,6 +2549,193 @@ class App(tk.Tk):
             self.log("已跳过新手引导。之后想再看：左侧「个性化」→「重看新手引导」。", "warn")
         else:
             self.log("✓ 新手引导完成。之后想再看：左侧「个性化」→「重看新手引导」。", "ok")
+        # 引导期间没做的后台检查更新，这里补上
+        if not os.environ.get("YXKT_NO_UPDATE_CHECK"):
+            try:
+                self.after(1500, lambda: self._start_update_check(manual=False))
+            except Exception:
+                pass
+
+    # ---------- 自动更新（检查 GitHub Release → 下载 → 覆盖程序文件 → 重启）----------
+    def _refresh_update_btn(self):
+        b = getattr(self, "btn_update", None)
+        if b is None:
+            return
+        try:
+            busy = bool(self._upd.get("busy") or self._upd.get("checking"))
+            b.configure(state="disabled" if busy else "normal")
+        except Exception:
+            pass
+
+    def _start_update_check(self, manual=True):
+        """检查 GitHub 最新版本。manual=True 来自「检查更新」按钮；False 是启动后台静默检查。"""
+        if os.environ.get("YXKT_NO_UPDATE_CHECK"):
+            return
+        if self._upd.get("busy") or self._upd.get("checking"):
+            if manual and self._upd.get("busy"):
+                self.log("正在更新中，请稍等…", "warn")
+            return
+        if not manual:
+            if getattr(self, "tut", None) is not None:
+                return          # 新手引导正在放，等它结束再查（_end_tutorial 里会再排一次）
+            if self._upd.get("prompted"):
+                return          # 本次已经问过/提示过，不重复打扰
+        if manual and self.busy:
+            messagebox.showinfo("正在忙", "当前有任务在跑（登录/导出/体检），等它结束再检查更新。")
+            return
+        if manual:
+            self.log("正在检查更新（GitHub）……", "cmd")
+            self.set_status("正在检查更新…", ACCENT_TXT)
+        self._upd["checking"] = True
+        self._refresh_update_btn()
+
+        def work():
+            try:
+                info = updater.fetch_latest()
+                self.q.put(("upd_info", {"info": info, "manual": manual}))
+            except Exception as e:
+                self.q.put(("upd_err", {"stage": "check", "manual": manual, "msg": str(e)}))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_update_event(self, kind, payload):
+        if kind == "upd_info":
+            self._upd["checking"] = False
+            self._refresh_update_btn()
+            info = payload["info"]
+            manual = payload["manual"]
+            cur = VERSION
+            if updater.is_newer(info.get("version"), cur):
+                self._upd["info"] = info
+                if not manual:
+                    if getattr(self, "tut", None) is not None:
+                        return
+                    if self.busy:
+                        if not self._upd.get("prompted"):
+                            self._upd["prompted"] = True
+                            self.log("发现新版本 %s（当前 v%s）；手头任务结束后，可到「使用说明」→「检查更新」一键升级。"
+                                     % (info.get("tag"), cur), "warn")
+                        return
+                self.log("发现新版本 %s（当前 v%s）：%s" % (info.get("tag"), cur, info.get("name") or ""), "ok")
+                self.set_status("发现新版本 %s" % info.get("tag"), OK_C)
+                self._ask_update(info, manual)
+            elif manual:
+                self.log("✓ 已是最新版本 v%s，不用更新。" % cur, "ok")
+                self.set_status("已是最新版本 v%s" % cur, OK_C)
+        elif kind == "upd_err":
+            self._upd["checking"] = False
+            self._refresh_update_btn()
+            msg = payload.get("msg") or ""
+            if payload.get("stage") == "check":
+                if payload.get("manual"):
+                    self.log("✗ 检查更新失败：%s" % msg, "err")
+                    self.log("  → 连不上 GitHub 的话可以手动下载 zip 覆盖解压：%s" % updater.RELEASES_PAGE, "warn")
+                    self.set_status("检查更新失败（网络）", WARN_C)
+                    messagebox.showinfo(
+                        "检查更新失败",
+                        "连不上 GitHub，暂时检查不了更新（不影响正常使用）。\n\n"
+                        "可以手动到 Releases 页面下载最新 zip 覆盖解压：\n%s\n\n错误信息：%s"
+                        % (updater.RELEASES_PAGE, msg[:200]))
+                else:
+                    self.log("（后台检查更新没成功：%s；不影响使用，可稍后在「使用说明」→「检查更新」重试）" % msg[:120])
+            else:
+                self._upd["busy"] = False
+                self.set_busy(False)
+                self.log("✗ 更新失败：%s" % msg, "err")
+                self.set_status("更新失败，旧版本仍可用", ERR_C)
+                messagebox.showerror(
+                    "更新失败",
+                    "自动更新没成功：\n%s\n\n旧版本仍然可以正常使用。\n也可以手动下载 zip 覆盖解压：\n%s"
+                    % (msg[:300], updater.RELEASES_PAGE))
+        elif kind == "upd_prog":
+            got, total = payload
+            pct = int(got * 100 / total) if total else -1
+            if pct >= 0:
+                self.set_status("正在下载更新 %d%%…" % pct, ACCENT_TXT)
+                q = pct // 25
+                if q != self._upd.get("last_q"):
+                    self._upd["last_q"] = q
+                    self.log("  下载更新包 %d%%（%.0f / %.0f KB）" % (pct, got / 1024.0, total / 1024.0), "cmd")
+            else:
+                self.set_status("正在下载更新（%.0f KB）…" % (got / 1024.0), ACCENT_TXT)
+        elif kind == "upd_done":
+            self._upd["busy"] = False
+            self.set_busy(False)
+            info, count, bak = payload["info"], payload["count"], payload["bak"]
+            self.log("✓ 更新完成：%s 已覆盖 %d 个程序文件，旧文件备份在 %s" % (info.get("tag"), count, bak), "ok")
+            self.set_status("更新完成，重启后生效", OK_C)
+            self._set_pill("更新完成", OK_C, "#ffffff")
+            self.after(1400, lambda: (not self.busy) and self._set_pill("空闲", None, "#ffffff"))
+            if messagebox.askyesno(
+                    "更新完成",
+                    "已更新到 %s（覆盖 %d 个程序文件）。\n\n"
+                    "登录状态、界面设置和 Python 环境都没有动；旧文件备份在：\n%s\n\n"
+                    "现在重启软件让新版本生效吗？" % (info.get("tag"), count, bak)):
+                self._restart_app()
+            else:
+                self.log("下次重新打开软件就是新版本。", "warn")
+
+    def _ask_update(self, info, manual=True):
+        notes = (info.get("notes") or "").strip()
+        if len(notes) > 480:
+            notes = notes[:480] + "……"
+        msg = ("发现新版本 %s（当前 v%s）\n\n%s\n\n"
+               "要现在自动下载并覆盖更新吗？\n"
+               "· 只覆盖程序文件，不动登录状态、界面设置和 Python 环境\n"
+               "· 旧文件会先备份到程序目录 .update_backup\n"
+               "· 更新完自动重启生效") % (info.get("tag"), VERSION, notes or "（这个版本没有写更新说明）")
+        if not manual:
+            self._upd["prompted"] = True
+        if messagebox.askyesno("发现新版本", msg):
+            self._start_update_download(info)
+        else:
+            self.log("已跳过这次更新；之后可点「使用说明」→「检查更新」再升级。", "warn")
+
+    def _start_update_download(self, info):
+        if self.busy:
+            messagebox.showinfo("正在忙", "当前有任务在跑（登录/导出/体检），等它结束再更新。")
+            return
+        if self._upd.get("busy"):
+            return
+        if not info.get("zip_url"):
+            messagebox.showinfo("没有更新包", "这个版本没有附带 zip 更新包，请手动下载：\n%s"
+                                % (info.get("html_url") or updater.RELEASES_PAGE))
+            return
+        self._upd.update(busy=True, last_q=-1)
+        self.set_busy(True, "正在下载更新 %s" % info.get("tag"))
+        self._refresh_update_btn()
+        self.log("▶ 开始下载更新 %s（%s）……" % (info.get("tag"), info.get("zip_name") or "zip"), "cmd")
+        tmp = os.path.join(tempfile.gettempdir(), "yxkt-update-%s.zip" % (info.get("version") or "new"))
+
+        def work():
+            try:
+                updater.download(info["zip_url"], tmp,
+                                 progress=lambda got, total: self.q.put(("upd_prog", (got, total))))
+                count, bak = updater.apply_zip(tmp, app_dir=APP_DIR)
+                self.q.put(("upd_done", {"info": info, "count": count, "bak": bak}))
+            except Exception as e:
+                self.q.put(("upd_err", {"stage": "apply", "manual": True, "msg": str(e)}))
+            finally:
+                try:
+                    os.remove(tmp)
+                except Exception:
+                    pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _restart_app(self):
+        """用同一个 Python 解释器重新拉起界面，然后关掉当前窗口。"""
+        try:
+            self.log("正在重启软件……", "cmd")
+            subprocess.Popen([PY, os.path.join(APP_DIR, "yxkt_gui.py")], cwd=APP_DIR,
+                             creationflags=NO_WINDOW)
+        except Exception as e:
+            self.log("自动重启失败，请手动重新打开软件：%s" % e, "warn")
+            return
+        try:
+            self.after(180, self.destroy)
+        except Exception:
+            pass
 
     # ---------- 页 6：说明 ----------
     def _p_help(self, f):
@@ -2561,6 +2756,10 @@ class App(tk.Tk):
         row.pack(fill="x", padx=14, pady=(6, 10))
         self._btn(row, "安装依赖", self.do_install, kind="primary", icon="📦")
         self._btn(row, "打开数据目录", lambda: self.open_path(data_home()), kind="secondary", icon="📂")
+        self.btn_update = self._btn(row, "检查更新", lambda: self._start_update_check(manual=True),
+                                    kind="soft", icon="🔄")
+        tk.Label(row, text="当前 v%s · 有新版本可一键下载覆盖并重启" % VERSION, bg=BG, fg=FOOTER,
+                 font=F_TINY).pack(side="left", padx=8)
 
     # ---------- 页面切换（带一点滑入动画）----------
     def show(self, i, animate=True):
@@ -2697,6 +2896,9 @@ class App(tk.Tk):
         if self.proc is not None and self.proc.poll() is None:
             messagebox.showinfo("正在忙", "上一个任务还没结束。\n等它跑完，或者点「中断」。")
             return False
+        if self._upd.get("busy"):
+            messagebox.showinfo("正在更新", "正在下载更新，等它完成（或重启）后再操作。")
+            return False
         if kind != "pip" and missing_deps():
             messagebox.showwarning("缺依赖", "还没装运行库（playwright / pymupdf / numpy）。\n"
                                             "点左侧「使用说明」页里的「安装依赖」按钮。")
@@ -2736,6 +2938,10 @@ class App(tk.Tk):
                 kind, payload = self.q.get_nowait()
                 if kind == "line":
                     self._on_line(payload)
+                elif kind == "end":
+                    self._on_end(payload)
+                elif kind.startswith("upd_"):
+                    self._on_update_event(kind, payload)
                 else:
                     self._on_end(payload)
         except queue.Empty:
@@ -3220,6 +3426,14 @@ HELP_TEXT = """【它是怎么工作的】
 · 页面内容较长时（比如个性化页），鼠标放在中间区域滚轮上下翻看即可。
 · 「个性化」里可以换主题色（6 套）、换界面字体、调正文/日志字号，点「应用」立即生效。
 · 左侧「全部日志」保留完整历史、不会被自动滚走；底部「实时日志」才自动滚到最新。
+
+【自动更新】
+
+· 「使用说明」页点「检查更新」：发现新版本会下载 zip 并自动覆盖程序文件，旧文件备份在程序目录的
+  .update_backup 里；登录状态、界面设置和 .venv 环境都不会动，更新完自动重启生效。
+· 每次打开软件也会在后台静默检查一次（连不上 GitHub 就跳过，不影响使用）。
+· 连不上 GitHub 时：手动下载 Release 里的 zip，解压到旧版同一个文件夹并选「替换目标中的文件」即可，
+  不需要先删除旧版；.venv 和登录状态都会保留。
 
 【已知的坑，以及程序怎么绕过】
 

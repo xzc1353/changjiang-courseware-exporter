@@ -6,6 +6,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 
 os.environ["YXKT_NO_TUTORIAL"] = "1"   # 回归测试不自动弹新手引导
+os.environ["YXKT_NO_UPDATE_CHECK"] = "1"   # 回归测试不联网检查更新
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 

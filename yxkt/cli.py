@@ -10,11 +10,13 @@
 import argparse
 import os
 import sys
+import tempfile
 import time
 
-from . import align_fill, browser, discover, print_export, report, sites
+from . import __version__ as CURRENT_VERSION
+from . import align_fill, browser, discover, print_export, report, sites, updater
 from .paths import data_home_info, profile_dir
-from .util import blank_pages, emit, ensure_dir, human_size, log, sanitize
+from .util import ask, blank_pages, emit, ensure_dir, human_size, log, sanitize
 
 
 def resolve_profile(arg=None):
@@ -380,6 +382,63 @@ def cmd_report(args):
     return 0
 
 
+def cmd_update(args):
+    """检查 GitHub 最新 Release；有新版本就下载 zip 覆盖程序目录（保留 .venv 与用户数据）。"""
+    cur = CURRENT_VERSION
+    log("当前版本 v%s，正在检查 GitHub 最新版本……" % cur)
+    try:
+        info = updater.fetch_latest()
+    except Exception as e:
+        log("✗ 检查更新失败：%s" % e)
+        log("  → 多半是连不上 GitHub；可手动到 %s 下载 zip 覆盖解压。" % updater.RELEASES_PAGE)
+        return 3
+    log("最新版本：%s（%s）" % (info.get("tag") or "未知", info.get("name") or ""))
+    if not updater.is_newer(info.get("version"), cur):
+        log("✓ 已是最新版本（v%s），不用更新。" % cur)
+        return 0
+    log("发现新版本 %s，更新说明：" % info.get("tag"))
+    for line in (info.get("notes") or "").strip().splitlines()[:16]:
+        log("    " + line)
+    if args.check:
+        if info.get("zip_url"):
+            log("更新包：%s" % info["zip_url"])
+        log("加 --yes 可直接下载并覆盖更新（也可在图形界面「使用说明」→「检查更新」一键升级）。")
+        return 0
+    if not info.get("zip_url"):
+        log("✗ 这个 Release 没有 zip 附件，请手动下载：%s" % updater.RELEASES_PAGE)
+        return 3
+    if not args.yes and ask("现在下载并覆盖更新？[y/N] ", "n").strip().lower() not in ("y", "yes"):
+        log("已取消。")
+        return 0
+    tmp = os.path.join(tempfile.gettempdir(), "yxkt-update-%s.zip" % (info.get("version") or "new"))
+    last = [-1]
+
+    def prog(got, total):
+        pct = int(got * 100 / total) if total else -1
+        bucket = pct // 20 if pct >= 0 else -1
+        if bucket != last[0]:
+            last[0] = bucket
+            log("  下载中 %s" % (("%d%%（%.0f / %.0f KB）" % (pct, got / 1024.0, total / 1024.0))
+                                if pct >= 0 else "%.0f KB" % (got / 1024.0)))
+
+    try:
+        log("正在下载更新包 %s ……" % (info.get("zip_name") or ""))
+        updater.download(info["zip_url"], tmp, progress=prog)
+        count, bak = updater.apply_zip(tmp)
+    except Exception as e:
+        log("✗ 更新失败：%s" % e)
+        log("  → 旧版本仍可正常使用；也可手动到 %s 下载 zip 覆盖解压。" % updater.RELEASES_PAGE)
+        return 3
+    finally:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+    log("✓ 已更新到 %s：覆盖 %d 个程序文件，旧文件备份在 %s" % (info.get("tag"), count, bak))
+    log("登录状态、设置、Python 环境都没有动；重新打开软件（或重启图形界面）就是新版本。")
+    return 0
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="yxkt", description="雨课堂课件 PDF 下载器")
     ap.add_argument("--profile", default=None,
@@ -424,6 +483,10 @@ def build_parser():
     r = sub.add_parser("report", help="生成清单")
     r.add_argument("--dir", required=True)
     r.add_argument("--title", default=None)
+
+    up = sub.add_parser("update", help="检查并自动更新到最新版本（覆盖程序文件，保留 .venv 与用户数据）")
+    up.add_argument("--check", action="store_true", help="只检查有没有新版本，不下载")
+    up.add_argument("--yes", action="store_true", help="跳过确认，直接下载并覆盖")
     return ap
 
 
@@ -468,6 +531,7 @@ def main(argv=None):
         "check": cmd_check,
         "verify": cmd_verify,
         "report": cmd_report,
+        "update": cmd_update,
     }
     try:
         return handlers[args.cmd](args)

@@ -19,3 +19,4 @@ dist/
 
 # 数据目录回退产物（用户目录不可写时落到程序目录）
 .yxkt-data/
+.update_backup/
